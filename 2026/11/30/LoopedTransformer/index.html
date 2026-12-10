@@ -1,0 +1,1641 @@
+<!DOCTYPE HTML>
+<html lang="zh-CN">
+
+
+<head>
+    <meta charset="utf-8">
+    <meta name="keywords" content="Looped Transformer, 大模型,LLM,Agent,RAG,微调,推理部署,评测,计算机视觉,YOLO,Java,计算机网络">
+    <meta name="description" content="让同一个 Transformer 块反复跑几遍，参数一个不加，推理能力却随循环次数继续涨——这就是 Looped Transformer。它把&#34;多想几步&#34;从生成 token 搬进了隐状态。这篇讲清它为什么对推理有效、为什么记不住东西、循环次数多了为什么会把已经做对的题改错，以及现在能不能在自己的模型上用。">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="canonical" href="https://unluckynike.github.io/2026/11/30/LoopedTransformer/index.html">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="Halensea">
+    <meta property="og:title" content="Looped Transformer | Halensea">
+    <meta property="og:description" content="让同一个 Transformer 块反复跑几遍，参数一个不加，推理能力却随循环次数继续涨——这就是 Looped Transformer。它把&#34;多想几步&#34;从生成 token 搬进了隐状态。这篇讲清它为什么对推理有效、为什么记不住东西、循环次数多了为什么会把已经做对的题改错，以及现在能不能在自己的模型上用。">
+    <meta property="og:url" content="https://unluckynike.github.io/2026/11/30/LoopedTransformer/index.html">
+    
+    <meta property="og:image" content="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_mechanism.png">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Looped Transformer | Halensea">
+    <meta name="twitter:description" content="让同一个 Transformer 块反复跑几遍，参数一个不加，推理能力却随循环次数继续涨——这就是 Looped Transformer。它把&#34;多想几步&#34;从生成 token 搬进了隐状态。这篇讲清它为什么对推理有效、为什么记不住东西、循环次数多了为什么会把已经做对的题改错，以及现在能不能在自己的模型上用。">
+    <meta name="twitter:image" content="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_mechanism.png">
+    
+    <meta name="renderer" content="webkit|ie-stand|ie-comp">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="format-detection" content="telephone=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="referrer" content="no-referrer-when-downgrade">
+    <!-- Global site tag (gtag.js) - Google Analytics -->
+
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-DRZTQLNC0S"></script>
+<script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag() {
+        dataLayer.push(arguments);
+    }
+
+    gtag('js', new Date());
+    gtag('config', 'G-DRZTQLNC0S');
+</script>
+
+
+    
+    <style>
+        body{
+            background-image: url(https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/pictures/dalian-1690991_1920.jpg);
+            background-repeat:no-repeat;
+            background-size: 100% 100%;
+            background-attachment:fixed;
+        }
+    </style>
+
+
+    <title>Looped Transformer | Halensea</title>
+    <link rel="icon" type="image/png" href="/medias/logo.png">
+
+    <link rel="stylesheet" type="text/css" href="/libs/awesome/css/all.min.css">
+    <link rel="stylesheet" type="text/css" href="/libs/materialize/materialize.min.css">
+    <link rel="stylesheet" type="text/css" href="/libs/animate/animate.min.css">
+    
+    <link rel="stylesheet" type="text/css" href="/libs/lightGallery/css/lightgallery.min.css">
+    
+    <link rel="stylesheet" type="text/css" href="/css/matery.css">
+    <link rel="stylesheet" type="text/css" href="/css/my.css">
+
+    <script src="/libs/jquery/jquery-3.6.0.min.js"></script>
+
+<meta name="generator" content="Hexo 6.2.0"><link rel="alternate" href="/atom.xml" title="Halensea" type="application/atom+xml">
+<link rel="stylesheet" href="/css/prism-tomorrow.css" type="text/css"></head>
+
+
+<body>
+    <header class="navbar-fixed">
+    <nav id="headNav" class="bg-color nav-transparent">
+        <div id="navContainer" class="nav-wrapper container">
+            <div class="brand-logo">
+                <a href="/" class="waves-effect waves-light">
+                    
+                    <img src="/medias/logo.png" class="logo-img" alt="LOGO">
+                    
+                    <span class="logo-span">Halensea</span>
+                </a>
+            </div>
+            
+
+<a href="#" data-target="mobile-nav" class="sidenav-trigger button-collapse" aria-label="打开菜单"><i class="fas fa-bars"></i></a>
+<ul class="right nav-menu">
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/" class="waves-effect waves-light">
+      
+      <i class="fas fa-home" style="zoom: 0.6;"></i>
+      
+      <span>首页</span>
+    </a>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/tags" class="waves-effect waves-light">
+      
+      <i class="fas fa-tags" style="zoom: 0.6;"></i>
+      
+      <span>标签</span>
+    </a>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/categories" class="waves-effect waves-light">
+      
+      <i class="fas fa-bookmark" style="zoom: 0.6;"></i>
+      
+      <span>分类</span>
+    </a>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/archives" class="waves-effect waves-light">
+      
+      <i class="fas fa-archive" style="zoom: 0.6;"></i>
+      
+      <span>归档</span>
+    </a>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="" class="waves-effect waves-light">
+
+      
+      <i class="fas fa-book-open" style="zoom: 0.6;"></i>
+      
+      <span>阅读</span>
+      <i class="fas fa-chevron-down" aria-hidden="true" style="zoom: 0.6;"></i>
+    </a>
+    <ul class="sub-nav menus_item_child ">
+      
+      <li>
+        <a href="https://unluckynike.github.io/ml-notes/" target="_blank" rel="noopener">
+          
+          <span>像搭积木一样了解AI-2026</span>
+        </a>
+      </li>
+      
+    </ul>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/contact" class="waves-effect waves-light">
+      
+      <i class="fas fa-comments" style="zoom: 0.6;"></i>
+      
+      <span>留言板</span>
+    </a>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/friends" class="waves-effect waves-light">
+      
+      <i class="fas fa-address-book" style="zoom: 0.6;"></i>
+      
+      <span>友情链接</span>
+    </a>
+    
+  </li>
+  
+  <li class="hide-on-med-and-down nav-item">
+    
+    <a href="/about" class="waves-effect waves-light">
+      
+      <i class="fas fa-user-circle" style="zoom: 0.6;"></i>
+      
+      <span>关于</span>
+    </a>
+    
+  </li>
+  
+  <li>
+    <a href="#searchModal" class="modal-trigger waves-effect waves-light" aria-label="搜索">
+      <i id="searchIcon" class="fas fa-search" title="搜索" style="zoom: 0.85;"></i>
+    </a>
+  </li>
+</ul>
+
+
+<div id="mobile-nav" class="side-nav sidenav">
+
+    <div class="mobile-head bg-color">
+        
+        <img src="/medias/logo.png" class="logo-img circle responsive-img">
+        
+        <div class="logo-name">Halensea</div>
+        <div class="logo-desc">
+            
+            AI 工程实践与计算机基础札记：大模型部署与推理、RAG 与知识管理、训练与对齐、评测、计算机视觉
+            
+        </div>
+    </div>
+
+    <ul class="menu-list mobile-menu-list">
+        
+        <li class="m-nav-item">
+	  
+		<a href="/" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-home"></i>
+			
+			首页
+		</a>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="/tags" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-tags"></i>
+			
+			标签
+		</a>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="/categories" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-bookmark"></i>
+			
+			分类
+		</a>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="/archives" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-archive"></i>
+			
+			归档
+		</a>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="javascript:;">
+			
+				<i class="fa-fw fas fa-book-open"></i>
+			
+			阅读
+			<span class="m-icon"><i class="fas fa-chevron-right"></i></span>
+		</a>
+            <ul  style="background:  ;" >
+              
+                <li>
+
+                  <a href="https://unluckynike.github.io/ml-notes/ " style="margin-left:75px">
+				  
+		          <span>ml_notes</span>
+                  </a>
+                </li>
+              
+            </ul>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="/contact" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-comments"></i>
+			
+			留言板
+		</a>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="/friends" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-address-book"></i>
+			
+			友情链接
+		</a>
+          
+        </li>
+        
+        <li class="m-nav-item">
+	  
+		<a href="/about" class="waves-effect waves-light">
+			
+			    <i class="fa-fw fas fa-user-circle"></i>
+			
+			关于
+		</a>
+          
+        </li>
+        
+        
+        <li><div class="divider"></div></li>
+        <li>
+            <a href="https://github.com/unluckynike" class="waves-effect waves-light" target="_blank">
+                <i class="fab fa-github-square fa-fw"></i>Fork Me
+            </a>
+        </li>
+        
+    </ul>
+</div>
+
+
+        </div>
+
+        
+            <style>
+    .nav-transparent .github-corner {
+        display: none !important;
+    }
+
+    .github-corner {
+        position: absolute;
+        z-index: 10;
+        top: 0;
+        right: 0;
+        border: 0;
+        transform: scale(1.1);
+    }
+
+    .github-corner svg {
+        color: #0f9d58;
+        fill: #fff;
+        height: 64px;
+        width: 64px;
+    }
+
+    .github-corner:hover .octo-arm {
+        animation: a 0.56s ease-in-out;
+    }
+
+    .github-corner .octo-arm {
+        animation: none;
+    }
+
+    @keyframes a {
+        0%,
+        to {
+            transform: rotate(0);
+        }
+        20%,
+        60% {
+            transform: rotate(-25deg);
+        }
+        40%,
+        80% {
+            transform: rotate(10deg);
+        }
+    }
+</style>
+
+<a href="https://github.com/unluckynike" class="github-corner tooltipped hide-on-med-and-down" target="_blank"
+   data-tooltip="Fork Me" data-position="left" data-delay="50">
+    <svg viewBox="0 0 250 250" aria-hidden="true">
+        <path d="M0,0 L115,115 L130,115 L142,142 L250,250 L250,0 Z"></path>
+        <path d="M128.3,109.0 C113.8,99.7 119.0,89.6 119.0,89.6 C122.0,82.7 120.5,78.6 120.5,78.6 C119.2,72.0 123.4,76.3 123.4,76.3 C127.3,80.9 125.5,87.3 125.5,87.3 C122.9,97.6 130.6,101.9 134.4,103.2"
+              fill="currentColor" style="transform-origin: 130px 106px;" class="octo-arm"></path>
+        <path d="M115.0,115.0 C114.9,115.1 118.7,116.5 119.8,115.4 L133.7,101.6 C136.9,99.2 139.9,98.4 142.2,98.6 C133.8,88.0 127.5,74.4 143.8,58.0 C148.5,53.4 154.0,51.2 159.7,51.0 C160.3,49.4 163.2,43.6 171.4,40.1 C171.4,40.1 176.1,42.5 178.8,56.2 C183.1,58.6 187.2,61.8 190.9,65.4 C194.5,69.0 197.7,73.2 200.1,77.6 C213.8,80.2 216.3,84.9 216.3,84.9 C212.7,93.1 206.9,96.0 205.4,96.6 C205.1,102.4 203.0,107.8 198.3,112.5 C181.9,128.9 168.3,122.5 157.7,114.1 C157.9,116.9 156.7,120.9 152.7,124.9 L141.0,136.5 C139.8,137.7 141.6,141.9 141.8,141.8 Z"
+              fill="currentColor" class="octo-body"></path>
+    </svg>
+</a>
+        
+    </nav>
+
+</header>
+
+    
+<script src="/libs/cryptojs/crypto-js.min.js"></script>
+<script>
+    (function() {
+        let pwd = '';
+        if (pwd && pwd.length > 0) {
+            if (pwd !== CryptoJS.SHA256(prompt('请输入访问本文章的密码')).toString(CryptoJS.enc.Hex)) {
+                alert('密码错误，将返回主页！');
+                location.href = '/';
+            }
+        }
+    })();
+</script>
+
+
+
+<div id="reading-progress-bar"></div>
+<style>
+    #reading-progress-bar {
+        position: fixed;
+        top: 0;
+        left: 0;
+        height: 3px;
+        width: 0;
+        background: linear-gradient(90deg, #209cee, #ee6e73);
+        z-index: 10000;
+        pointer-events: none;
+        transition: width .08s linear;
+    }
+</style>
+<script>
+    (function () {
+        var bar = document.getElementById('reading-progress-bar');
+        if (!bar) return;
+        var ticking = false;
+        window.addEventListener('scroll', function () {
+            if (ticking) return;
+            ticking = true;
+            window.requestAnimationFrame(function () {
+                var doc = document.documentElement;
+                var total = doc.scrollHeight - window.innerHeight;
+                var current = window.scrollY || doc.scrollTop || 0;
+                var ratio = total > 0 ? current / total : 0;
+                bar.style.width = (ratio * 100).toFixed(2) + '%';
+                ticking = false;
+            });
+        }, { passive: true });
+    })();
+</script>
+
+
+
+
+<div class="bg-cover pd-header post-cover" style="background-image: url('https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_mechanism.png')">
+    <div class="container" style="right: 0px;left: 0px;">
+        <div class="row">
+            <div class="col s12 m12 l12">
+                <div class="brand">
+                    <h1 class="description center-align post-title">Looped Transformer</h1>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+
+
+
+<main class="post-container content">
+
+    
+    <link rel="stylesheet" href="/libs/tocbot/tocbot.css">
+<style>
+    #articleContent h1::before,
+    #articleContent h2::before,
+    #articleContent h3::before,
+    #articleContent h4::before,
+    #articleContent h5::before,
+    #articleContent h6::before {
+        display: block;
+        content: " ";
+        height: 100px;
+        margin-top: -100px;
+        visibility: hidden;
+    }
+
+    #articleContent :focus {
+        outline: none;
+    }
+
+    .toc-fixed {
+        position: fixed;
+        top: 64px;
+    }
+
+    .toc-widget {
+        width: 345px;
+        padding-left: 20px;
+    }
+
+    .toc-widget .toc-title {
+        padding: 35px 0 15px 17px;
+        font-size: 1.5rem;
+        font-weight: bold;
+        line-height: 1.5rem;
+    }
+
+    .toc-widget ol {
+        padding: 0;
+        list-style: none;
+    }
+
+    #toc-content {
+        padding-bottom: 30px;
+        overflow: auto;
+    }
+
+    #toc-content ol {
+        padding-left: 10px;
+    }
+
+    #toc-content ol li {
+        padding-left: 10px;
+    }
+
+    #toc-content .toc-link:hover {
+        color: #42b983;
+        font-weight: 700;
+        text-decoration: underline;
+    }
+
+    #toc-content .toc-link::before {
+        background-color: transparent;
+        max-height: 25px;
+
+        position: absolute;
+        right: 23.5vw;
+        display: block;
+    }
+
+    #toc-content .is-active-link {
+        color: #42b983;
+    }
+
+    #floating-toc-btn {
+        position: fixed;
+        right: 15px;
+        bottom: 76px;
+        padding-top: 15px;
+        margin-bottom: 0;
+        z-index: 998;
+    }
+
+    #floating-toc-btn .btn-floating {
+        width: 48px;
+        height: 48px;
+    }
+
+    #floating-toc-btn .btn-floating i {
+        line-height: 48px;
+        font-size: 1.4rem;
+    }
+</style>
+<div class="row">
+    <div id="main-content" class="col s12 m12 l9">
+        <!-- 文章内容详情 -->
+<div id="artDetail">
+    <div class="card">
+        <div class="card-content article-info">
+            <div class="row tag-cate">
+                <div class="col s7">
+                    
+                    <div class="article-tag">
+                        
+                            <a href="/tags/%E5%A4%A7%E6%A8%A1%E5%9E%8B/">
+                                <span class="chip bg-color">大模型</span>
+                            </a>
+                        
+                            <a href="/tags/Looped-Transformer/">
+                                <span class="chip bg-color">Looped Transformer</span>
+                            </a>
+                        
+                            <a href="/tags/%E6%BD%9C%E7%A9%BA%E9%97%B4%E6%8E%A8%E7%90%86/">
+                                <span class="chip bg-color">潜空间推理</span>
+                            </a>
+                        
+                            <a href="/tags/%E6%B5%8B%E8%AF%95%E6%97%B6%E8%AE%A1%E7%AE%97/">
+                                <span class="chip bg-color">测试时计算</span>
+                            </a>
+                        
+                    </div>
+                    
+                </div>
+                <div class="col s5 right-align">
+                    
+                    <div class="post-cate">
+                        <i class="fas fa-bookmark fa-fw icon-category"></i>
+                        
+                            <a href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/" class="post-category">
+                                人工智能
+                            </a>
+                        
+                            <a href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%9F%BA%E7%A1%80/" class="post-category">
+                                大模型基础
+                            </a>
+                        
+                    </div>
+                    
+                </div>
+            </div>
+
+            <div class="post-info">
+                
+                <div class="post-date info-break-policy">
+                    <i class="far fa-calendar-minus fa-fw"></i>发布日期:&nbsp;&nbsp;
+                    2026-11-30
+                </div>
+                
+
+                
+                <div class="post-date info-break-policy">
+                    <i class="far fa-calendar-check fa-fw"></i>更新日期:&nbsp;&nbsp;
+                    2026-12-10
+                </div>
+                
+
+                
+                <div class="info-break-policy">
+                    <i class="far fa-file-word fa-fw"></i>文章字数:&nbsp;&nbsp;
+                    3.6k
+                </div>
+                
+
+                
+                <div class="info-break-policy">
+                    <i class="far fa-clock fa-fw"></i>阅读时长:&nbsp;&nbsp;
+                    13 分
+                </div>
+                
+
+                
+                    <div id="busuanzi_container_page_pv" class="info-break-policy">
+                        <i class="far fa-eye fa-fw"></i>阅读次数:&nbsp;&nbsp;
+                        <span id="busuanzi_value_page_pv"></span>
+                    </div>
+				
+            </div>
+        </div>
+        <hr class="clearfix">
+
+        
+
+        
+
+        <div class="card-content article-card-content">
+            <div id="articleContent">
+                <blockquote>
+<p>推理模型”多想几步”的办法是把中间步骤写成 token。这很贵：每多想一步都要生成一个词，吃上下文、花算力，而且思路必须能用语言表达。Looped Transformer 走的是另一条路：同一个块反复用，让”想”发生在隐状态里，一个 token 都不生成。</p>
+</blockquote>
+<h2 id="一、先把名字对应上"><a href="#一、先把名字对应上" class="headerlink" title="一、先把名字对应上"></a>一、先把名字对应上</h2><p>Looped Transformer 有好几个叫法：权重共享 Transformer、循环深度（recurrent depth）模型、潜空间推理（latent reasoning）。说的是同一件事——<strong>模型里有一段层是重复使用的，同一组权重被反复施加在同一份输入上</strong>。</p>
+<p>和它最像的两个亲戚要区分开。一个是 ALBERT 那种跨层参数共享：不同层用同一份权重，但网络还是从头到尾走一遍。另一个是 MoE 那种”小参数量大计算量”：靠稀疏激活。Looped 的独特之处在于<strong>串行深度可以在推理时改变</strong>——这是后两者都做不到的。</p>
+<h2 id="二、机制：三种模型放在一起看"><a href="#二、机制：三种模型放在一起看" class="headerlink" title="二、机制：三种模型放在一起看"></a>二、机制：三种模型放在一起看</h2><p>Google 2025 年 2 月的论文《Reasoning with Latent Thoughts》用一张图把核心对照讲清楚了：</p>
+<p><img loading="lazy" decoding="async" src="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_mechanism.png" alt="循环机制的三种对照：等参数基线、循环模型、等算力基线，以及中段循环变体"></p>
+<p><em>图源：Saunshi 等，Reasoning with Latent Thoughts: On the Power of Looped Transformers（2025）Figure 1</em></p>
+<p>图里三个模型，记号是”层数 ⊗ 循环次数”：</p>
+<ul>
+<li><strong>等参数基线 (k ⊗ 1)</strong>：k 层，不循环。和循环模型的参数量完全相同</li>
+<li><strong>循环模型 (k ⊗ L)</strong>：k 层的块重复用 L 次。参数量等于前者，计算量等于后者</li>
+<li><strong>等算力基线 (kL ⊗ 1)</strong>：k×L 层，每层有自己的权重。计算量与循环模型相同，但参数是它的 L 倍</li>
+</ul>
+<p>所以循环模型夹在中间：论参数它是最小的那个，论计算量它是最大的那个。</p>
+<p>论文的核心发现是：<strong>在推理任务上，循环模型的表现接近 kL 层的等算力基线，远好于 k 层的等参数基线</strong>。论文里有一组数字很直观。在他们构造的合成数学应用题 i-GSM 上：1 层模型不循环，准确率 24.5%；还是这 1 层，循环 2 次到 52.3%，循环 4 次到 69.9%，循环 8 次到 73.2%；而 8 层不循环的模型是 73.2%。参数量差 8 倍，准确率打平。</p>
+<p>用伪代码写出来很短：</p>
+<pre class=" language-python"><code class="language-python">h <span class="token operator">=</span> prelude<span class="token punctuation">(</span>x<span class="token punctuation">)</span>            <span class="token comment" spellcheck="true"># 入口：若干不共享的层</span>
+<span class="token keyword">for</span> _ <span class="token keyword">in</span> range<span class="token punctuation">(</span>n_loops<span class="token punctuation">)</span><span class="token punctuation">:</span>  <span class="token comment" spellcheck="true"># 这一段是循环</span>
+    h <span class="token operator">=</span> block<span class="token punctuation">(</span>h<span class="token punctuation">)</span>          <span class="token comment" spellcheck="true"># 每次用的都是同一个 block</span>
+y <span class="token operator">=</span> coda<span class="token punctuation">(</span>h<span class="token punctuation">)</span>               <span class="token comment" spellcheck="true"># 出口：若干不共享的层</span>
+</code></pre>
+<p>第四栏”中段循环”是个变体：不是整个网络循环，而是把中间一段层拿来循环，前后保留各自独立的层。后来很多工作采用的都是这种结构——入口和出口独立，只有中间共享。</p>
+<h2 id="三、测试时能调节的深度"><a href="#三、测试时能调节的深度" class="headerlink" title="三、测试时能调节的深度"></a>三、测试时能调节的深度</h2><p>上面伪代码里的 <code>n_loops</code> 不必是固定的。Geiping 等人 2025 年 2 月的论文（按 Papers With Code 的统计，2026 年 11 月已有 600 多次引用，是这条线上被引最多的工作）正是把它做成了可调的旋钮：训练时每个样本随机采样一个循环次数，模型就学会了在任意深度上都能给出合理输出；测试时想让它多想，就多循环几轮。</p>
+<p><img loading="lazy" decoding="async" src="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_test_time.svg" alt="同一个模型不同的循环次数：参数量不变，循环 2 次、4 次、8 次对应不同的串行深度"></p>
+<p><em>图源：本文自绘</em></p>
+<p>他们训了一个 3.5B 参数、8000 亿 token 的模型（开源，叫 huginn-0125）。论文报告的结果是：在推理基准上，多循环可以继续提升表现，算力负载最高相当于 500 亿参数的模型。而且不同任务的收益差别很大——OpenBookQA 这类不太需要推理的题，循环几次就到顶了；GSM8K 这种数学题，能持续从更多循环里受益。</p>
+<p>这是和思维链最像的地方。思维链的”测试时扩展”是说生成的 token 越多、准确率越高；循环模型把这条曲线搬到了隐空间里，横轴从”生成了多少 token”换成了”循环了多少次”。</p>
+<h2 id="四、为什么对推理有效"><a href="#四、为什么对推理有效" class="headerlink" title="四、为什么对推理有效"></a>四、为什么对推理有效</h2><p>Google 那篇论文给了三个层次的论证。</p>
+<p><strong>理论上</strong>，很多推理问题本质是迭代算法：做 k 跳的归纳、做多位加法、解多步方程。迭代算法的特点是用很短的程序重复执行很多次——这和”少量参数反复使用”的结构是对应的。论文证明了循环模型可以用 T 次循环模拟 T 步思维链。</p>
+<p><strong>实验上</strong>，他们在合成推理任务上做了对照：循环模型的表现随”有效深度”（层数 × 循环次数）按对数增长，而且越需要推理的任务，循环带来的增益越大。</p>
+<p><strong>一个有意思的副作用</strong>：循环模型的语言建模困惑度比等算力基线差——参数少，记忆容量自然小。但下游推理任务的表现却接近甚至更好。也就是说，<strong>循环带来的是一种偏向推理的归纳偏置</strong>。论文据此提出一个二分：推理需要的是深度，记忆需要的是参数。这个二分也预告了它的短板。</p>
+<h2 id="五、短板一：记不住东西"><a href="#五、短板一：记不住东西" class="headerlink" title="五、短板一：记不住东西"></a>五、短板一：记不住东西</h2><p>上一节的”副作用”翻过来看就是缺点。Frey 等人 2026 年 3 月的研究把它说得很直接：循环模型缺的是<strong>存储容量</strong>——深层模型每层都有自己独立的权重可以存知识，循环模型只有一份。</p>
+<p>他们的实验结论是：循环主要对数学推理有帮助；在常识类任务上，循环模型不如参数和算力都匹配的基线。他们给的补救办法是加”记忆库”（memory bank）——额外的可学习存储，用门控控制读写。加上之后常识任务的表现补回来了。模型内部还出现了分工：靠前的层很少循环、很少访问记忆，靠后的层两件事都做得更多。</p>
+<p>所以那句口号要修正一下：循环让模型”想得更努力”，但不会让它”知道得更多”。这两件事需要不同的机制。</p>
+<h2 id="六、短板二：循环太多会把做对的题改错"><a href="#六、短板二：循环太多会把做对的题改错" class="headerlink" title="六、短板二：循环太多会把做对的题改错"></a>六、短板二：循环太多会把做对的题改错</h2><p>如果循环越多越好，那一直循环下去不就行了。2026 年 10 月的 InfiLoop 论文发现不是这样。</p>
+<p>问题出在循环之间的连接方式上。最常见的做法叫”carry-last”——把上一轮的输出原样作为下一轮的输入。这样做的后果是：<strong>每一轮都在覆盖上一轮的状态</strong>。某一轮如果产生了噪声更新，就可能把前面正确的中间结果抹掉，甚至把已经解出来的答案改坏。而且一旦某轮出错，后面的循环很难恢复——它们拿到的已经是被污染的状态。</p>
+<p>论文用数独实验展示了这个过程。对照模型是 TRM：在 468 层有效深度时准确率达到最好的 62.2%，继续循环到 1872 层，反而降到 58.1%。更直观的是另一个统计——在已经解出的题上，TRM 继续循环 36 轮后，19.7% 的题被改错了。</p>
+<p>InfiLoop 的解法是改连接方式：不再只保留最新状态，而是对历次循环的输出做加权汇总——新结果出来时给它打分，旧的贡献随时间衰减，用流式递推维持一个恒定大小的聚合状态。这样不可靠的更新会被抑制，有用的中间结果得以保留。同样这组对照里，InfiLoop 在 1872 层时准确率是 90.9%，还在上升；已经解出的题 36 轮后一道都没有丢。论文报告，7M 参数的模型在 Sudoku-Extreme 上最终达到 97.9% 的精确准确率，循环超过两万步仍在提升。</p>
+<p>这个发现值得记住：<strong>循环模型不是”叠更深的网络”，它的残差连接需要专门设计</strong>。</p>
+<h2 id="七、支线：小模型解谜题"><a href="#七、支线：小模型解谜题" class="headerlink" title="七、支线：小模型解谜题"></a>七、支线：小模型解谜题</h2><p>同一条思路还有一条完全不同的支线：不训语言模型，用极小的网络反复循环去解谜题。</p>
+<p>起点是 2025 年的 Hierarchical Reasoning Model（HRM），用两个小网络以不同频率循环，在数独、迷宫、ARC-AGI 这类难题上超过了大语言模型。三星 SAIL Montréal 的 Jolicoeur-Martineau 随后发现，HRM 的设计其实过度复杂，提出了 Tiny Recursive Model（TRM）：</p>
+<p><img loading="lazy" decoding="async" src="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_trm.png" alt="TRM 的结构：一个两层小网络，先迭代更新潜状态，再更新答案，外层循环多步改进"></p>
+<p><em>图源：Jolicoeur-Martineau，Less is More: Recursive Reasoning with Tiny Networks（2025）Figure 1。图中画的是最外两层结构</em></p>
+<p>TRM 只有一个两层的网络，700 万参数。它用三种循环嵌套起来：最里面，根据问题、当前答案和当前潜状态更新潜状态，再根据潜状态更新答案；这一对操作默认重复 6 次；外面再包 3 轮；最外面是深度监督，带着当前的状态最多再走 16 步，每一步都试着改进答案。论文报告的成绩是 ARC-AGI-1 上 45%、ARC-AGI-2 上 8%。按论文的说法，这高于 DeepSeek-R1、o3-mini、Gemini 2.5 Pro 等多数大语言模型，而参数量不到它们的 0.01%。</p>
+<p>这个结果要按它的范围理解：TRM 做的是监督学习形式的谜题任务，输入输出都是固定长度的序列，不是通用语言模型。但它说明了一件事——<strong>“参数很少但循环很多”的结构，在需要多步搜索的问题上是可行的</strong>。</p>
+<h2 id="八、现在能在自己的模型上用吗"><a href="#八、现在能在自己的模型上用吗" class="headerlink" title="八、现在能在自己的模型上用吗"></a>八、现在能在自己的模型上用吗</h2><p>前面讲的方法都有一个前提：模型从一开始就是按循环结构训练的。手里已有的模型怎么办。</p>
+<p>2026 年 5 月的《Training-Free Looped Transformers》给了一个不需要训练的方案：把现成模型中间的一段层，在推理时重复执行几遍，权重一个不改。</p>
+<p>直接重复效果通常变差。论文的技巧是把一个 Transformer 块看成对一个常微分方程的一步欧拉积分——重复 K 次相当于用 K 个更小的子步去逼近同一个终点，而不是走 K 大步。按这个思路设计循环策略后，他们在七个模型族上拿到了小幅提升：Qwen3-4B-Instruct 在 MMLU-Pro 上提升 2.64 个百分点，Qwen3-30B-A3B-Instruct 在 CommonsenseQA 上提升 1.14 个百分点。</p>
+<p>这个结果有两点要留意。一是<strong>增益很小</strong>，而且主要集中在知识型多选题上。二是要留意它的适用范围。论文报告的最强增益集中在知识型多选题上，并且用的是同一个配方、没有针对单个模型和基准调参。另外作者注明，全部实验用了约 2 万个 H100 GPU 小时。</p>
+<p>另一篇 LoopUS 走的是后训练的路线：拿一个预训练好的模型，把它重新组织成三段——编码器、循环推理块、解码器——然后接着训练。作者的想法是不必从零开始训练循环模型。为了让这个过程稳定，他们加了四个部件：怎么划分这三段、一个按输入控制更新的门、随机深度监督，以及一个判断什么时候可以提前退出的置信度头。</p>
+<h2 id="九、还没定论的地方"><a href="#九、还没定论的地方" class="headerlink" title="九、还没定论的地方"></a>九、还没定论的地方</h2><p><strong>循环的收益会饱和</strong>。Meta 2026 年 9 月的论文《Scaling Laws for Looped Mixture of Experts》发现，循环带来的有效容量增益是有上限的——头几轮损失下降明显，之后趋于平缓。这篇论文同时发现，MoE 的稀疏性能抬高这个上限。原因不难理解：稠密的循环模型每一轮用的都是同一份权重，而 MoE 的路由器可以把同一个 token 在不同轮次送到不同的专家，每一轮都能用到新的参数。论文报告，在训练算力相同的条件下，一个总参数 13 亿、激活 3 亿的循环 MoE 模型，在推理基准上追上了总参数 29 亿、激活 6 亿的非循环 MoE 模型——参数大约省一半，代价是推理时多花算力。</p>
+<p><strong>中间过程看不懂</strong>。思维链的好处之一是中间步骤可以阅读、可以检查。循环在隐空间里进行，人读不了。Geiping 他们的论文做了一些分析：把隐状态的轨迹投影到平面上观察。他们发现了一些有意思的现象，比如做数学题时，模型的状态轨迹里会出现一个和题目关键数字对应的旋转结构，而 trivia 类问题里没有。但这离”看懂模型在想什么”还很远。</p>
+<p><img loading="lazy" decoding="async" src="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/loop_latent_waterfall.webp" alt="隐状态在潜空间中的主要方向：一道数学题、一道 trivia 题和一道不安全提问的轨迹投影，颜色由深到浅表示从起点到终点"></p>
+<p><em>图源：Geiping 等，Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach（2025）Figure 15。这张图画的是 C 这一道题的轨迹</em></p>
+<p><strong>规模还有限</strong>。目前公开的循环语言模型最大在 3.5B 参数这个量级，再往上是否成立还没有公开证据。推理框架对可变循环次数的支持也不如标准模型成熟。</p>
+<p><strong>一个容易混淆的概念</strong>。2025 年 12 月有篇论文标题是《Wait, Wait, Wait… Why Do Reasoning Models Loop?》，名字里也有 loop，但讲的是另一回事——推理模型在低温下卡住、反复复读同一段文字。那是一种故障，成因是学习误差和风险规避，调高温度只是权宜之计。它和 Looped Transformer 的”循环”没有关系。</p>
+<h2 id="参考"><a href="#参考" class="headerlink" title="参考"></a>参考</h2><ul>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2502.17416">2502.17416</a> — Reasoning with Latent Thoughts: On the Power of Looped Transformers — Google Research, 2025</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2502.05171">2502.05171</a> — Scaling up Test-Time Compute with Latent Reasoning: A Recurrent Depth Approach — Geiping 等, 2025（模型 huginn-0125，代码见 <a target="_blank" rel="noopener" href="https://github.com/seal-rg/recurrent-pretraining">seal-rg&#x2F;recurrent-pretraining</a>）</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2301.13196">2301.13196</a> — Looped Transformers as Programmable Computers — Giannou 等, 2023（13 层循环 Transformer 模拟一台简易计算机）</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2510.04871">2510.04871</a> — Less is More: Recursive Reasoning with Tiny Networks — Jolicoeur-Martineau, 2025（TRM）</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2610.11570">2610.11570</a> — Scaling to Tens of Thousands of Test-Time Iterations with Loop-Native Attention Residuals — Li 等, 2026（InfiLoop）</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2603.08391">2603.08391</a> — Adaptive Loops and Memory in Transformers: Think Harder or Know More? — Frey 等, 2026</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2605.23872">2605.23872</a> — Training-Free Looped Transformers — Chen 等, 2026</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2605.11011">2605.11011</a> — LoopUS: Recasting Pretrained LLMs into Looped Latent Refinement Models — Park 等, 2026</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2609.40316">2609.40316</a> — Scaling Laws for Looped Mixture of Experts — Meta AI, 2026</li>
+<li><a target="_blank" rel="noopener" href="https://arxiv.org/abs/2512.12895">2512.12895</a> — Wait, Wait, Wait… Why Do Reasoning Models Loop? — Pipis 等, 2025（推理模型复读故障，与本文主题无关，列出以避免混淆）</li>
+</ul>
+
+                
+            </div>
+            <hr/>
+
+            
+
+    <div class="reprint" id="reprint-statement">
+        
+            <div class="reprint__author">
+                <span class="reprint-meta" style="font-weight: bold;">
+                    <i class="fas fa-user">
+                        文章作者:
+                    </i>
+                </span>
+                <span class="reprint-info">
+                    <a href="/about" rel="external nofollow noreferrer">Halensea</a>
+                </span>
+            </div>
+            <div class="reprint__type">
+                <span class="reprint-meta" style="font-weight: bold;">
+                    <i class="fas fa-link">
+                        文章链接:
+                    </i>
+                </span>
+                <span class="reprint-info">
+                    <a href="https://unluckynike.github.io/2026/11/30/LoopedTransformer/">https://unluckynike.github.io/2026/11/30/LoopedTransformer/</a>
+                </span>
+            </div>
+            <div class="reprint__notice">
+                <span class="reprint-meta" style="font-weight: bold;">
+                    <i class="fas fa-copyright">
+                        版权声明:
+                    </i>
+                </span>
+                <span class="reprint-info">
+                    本博客所有文章除特別声明外，均采用
+                    <a href="https://creativecommons.org/licenses/by/4.0/deed.zh" rel="external nofollow noreferrer" target="_blank">CC BY 4.0</a>
+                    许可协议。转载请注明来源
+                    <a href="/about" target="_blank">Halensea</a>
+                    !
+                </span>
+            </div>
+        
+    </div>
+
+    <script async defer>
+      document.addEventListener("copy", function (e) {
+        let toastHTML = '<span>复制成功，请遵循本文的转载规则</span><button class="btn-flat toast-action" onclick="navToReprintStatement()" style="font-size: smaller">查看</a>';
+        M.toast({html: toastHTML})
+      });
+
+      function navToReprintStatement() {
+        $("html, body").animate({scrollTop: $("#reprint-statement").offset().top - 80}, 800);
+      }
+    </script>
+
+
+
+            <div class="tag_share" style="display: block;">
+                <div class="post-meta__tag-list" style="display: inline-block;">
+                    
+                        <div class="article-tag">
+                            
+                                <a href="/tags/%E5%A4%A7%E6%A8%A1%E5%9E%8B/">
+                                    <span class="chip bg-color">大模型</span>
+                                </a>
+                            
+                                <a href="/tags/Looped-Transformer/">
+                                    <span class="chip bg-color">Looped Transformer</span>
+                                </a>
+                            
+                                <a href="/tags/%E6%BD%9C%E7%A9%BA%E9%97%B4%E6%8E%A8%E7%90%86/">
+                                    <span class="chip bg-color">潜空间推理</span>
+                                </a>
+                            
+                                <a href="/tags/%E6%B5%8B%E8%AF%95%E6%97%B6%E8%AE%A1%E7%AE%97/">
+                                    <span class="chip bg-color">测试时计算</span>
+                                </a>
+                            
+                        </div>
+                    
+                </div>
+                <div class="post_share" style="zoom: 80%; width: fit-content; display: inline-block; float: right; margin: -0.15rem 0;">
+                    <link rel="stylesheet" type="text/css" href="/libs/share/css/share.min.css">
+<div id="article-share">
+
+    
+    <div class="social-share" data-sites="twitter,facebook,google,qq,qzone,wechat,weibo,douban,linkedin" data-wechat-qrcode-helper="<p>微信扫一扫即可分享！</p>"></div>
+    <script src="/libs/share/js/social-share.min.js"></script>
+    
+
+    
+
+</div>
+
+                </div>
+            </div>
+            
+        </div>
+    </div>
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+        
+<style>
+    .giscus-card {
+        margin: 1.5rem auto;
+    }
+    .giscus-card .card-content {
+        padding: 20px 20px 10px 20px;
+    }
+    .giscus-title {
+        font-size: 1.4rem;
+        margin-bottom: 10px;
+    }
+</style>
+
+<div class="card giscus-card" data-aos="fade-up">
+    <div class="card-content">
+        <div class="giscus-title center-align">
+            <i class="fas fa-comments"></i>&nbsp;&nbsp;留言
+        </div>
+        <script src="https://giscus.app/client.js"
+                data-repo="unluckynike/unluckynike.github.io"
+                data-repo-id="MDEwOlJlcG9zaXRvcnkyNTM5ODMwMTA="
+                data-category="Announcements"
+                data-category-id="DIC_kwDODyN5Is4DKkeM"
+                data-mapping="pathname"
+                data-strict="0"
+                data-reactions-enabled="1"
+                data-emit-metadata="0"
+                data-input-position="top"
+                data-theme="light"
+                data-lang="zh-CN"
+                data-loading="lazy"
+                crossorigin="anonymous"
+                async>
+        </script>
+    </div>
+</div>
+
+    
+
+    
+
+<article id="prenext-posts" class="prev-next articles">
+    <div class="row article-row">
+        
+        <div class="article col s12 m6" data-aos="fade-up">
+            <div class="article-badge left-badge text-color">
+                <i class="fas fa-chevron-left"></i>&nbsp;上一篇</div>
+            <div class="card">
+                <a href="/2026/12/01/QuantizationForLLM/">
+                    <div class="card-image">
+                        
+                        <img src="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/quant_memory.svg" class="responsive-img" alt="模型量化">
+                        
+                        <span class="card-title">模型量化</span>
+                    </div>
+                </a>
+                <div class="card-content article-content">
+                    <div class="summary block-with-text">
+                        
+                            7B 模型 FP16 要 14GB 显存，4bit 只要 3.5GB——量化是部署侧最便宜的一笔账。但它不是免费午餐：weight-only 与全量化走的是两条路，3bit 以下需要专门方法，量化模型不能当评测基线。这篇讲清量化的机制、方法谱系、选型决策，以及我在自己项目里踩过的坑。
+                        
+                    </div>
+                    <div class="publish-info">
+                        <span class="publish-date">
+                            <i class="far fa-clock fa-fw icon-date"></i>2026-12-01
+                        </span>
+                        <span class="publish-author">
+                            
+                            <i class="fas fa-bookmark fa-fw icon-category"></i>
+                            
+                            <a href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/" class="post-category">
+                                    人工智能
+                                </a>
+                            
+                            <a href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/%E9%83%A8%E7%BD%B2%E4%B8%8E%E6%8E%A8%E7%90%86/" class="post-category">
+                                    部署与推理
+                                </a>
+                            
+                            
+                        </span>
+                    </div>
+                </div>
+                
+                <div class="card-action article-tags">
+                    
+                    <a href="/tags/%E6%8E%A8%E7%90%86%E9%83%A8%E7%BD%B2/">
+                        <span class="chip bg-color">推理部署</span>
+                    </a>
+                    
+                    <a href="/tags/%E5%A4%A7%E6%A8%A1%E5%9E%8B/">
+                        <span class="chip bg-color">大模型</span>
+                    </a>
+                    
+                    <a href="/tags/%E9%87%8F%E5%8C%96/">
+                        <span class="chip bg-color">量化</span>
+                    </a>
+                    
+                </div>
+                
+            </div>
+        </div>
+        
+        
+        <div class="article col s12 m6" data-aos="fade-up">
+            <div class="article-badge right-badge text-color">
+                下一篇&nbsp;<i class="fas fa-chevron-right"></i>
+            </div>
+            <div class="card">
+                <a href="/2026/11/19/MambaHybridArchitecture/">
+                    <div class="card-image">
+                        
+                        <img src="https://cdn.jsdelivr.net/gh/unluckynike/blogimg/images/posts/mamba_memory_compare.svg" class="responsive-img" alt="Mamba 与混合架构：大模型为什么开始&#34;换掉&#34;注意力">
+                        
+                        <span class="card-title">Mamba 与混合架构：大模型为什么开始&#34;换掉&#34;注意力</span>
+                    </div>
+                </a>
+                <div class="card-content article-content">
+                    <div class="summary block-with-text">
+                        
+                            你微调用的 Qwen 已经不是纯 Transformer 了——它的多数层被换成了 Mamba 类的线性层，只留少数注意力层当"精确回忆锚点"。这不是省成本的权宜之计，而是一条有五年代际、有硬核基准的新路线：训练 O(N)、推理状态恒定，代价是细节会忘。这篇从注意力的账单讲起，把 Mamba 的机制、纯 Mamba 为什么不行、混合架构怎么折中，一次说透。
+                        
+                    </div>
+                    <div class="publish-info">
+                            <span class="publish-date">
+                                <i class="far fa-clock fa-fw icon-date"></i>2026-11-19
+                            </span>
+                        <span class="publish-author">
+                            
+                            <i class="fas fa-bookmark fa-fw icon-category"></i>
+                            
+                            <a href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/" class="post-category">
+                                    人工智能
+                                </a>
+                            
+                            <a href="/categories/%E4%BA%BA%E5%B7%A5%E6%99%BA%E8%83%BD/%E5%A4%A7%E6%A8%A1%E5%9E%8B%E5%9F%BA%E7%A1%80/" class="post-category">
+                                    大模型基础
+                                </a>
+                            
+                            
+                        </span>
+                    </div>
+                </div>
+                
+                <div class="card-action article-tags">
+                    
+                    <a href="/tags/%E5%A4%A7%E6%A8%A1%E5%9E%8B/">
+                        <span class="chip bg-color">大模型</span>
+                    </a>
+                    
+                    <a href="/tags/Mamba/">
+                        <span class="chip bg-color">Mamba</span>
+                    </a>
+                    
+                    <a href="/tags/%E6%B3%A8%E6%84%8F%E5%8A%9B%E6%9C%BA%E5%88%B6/">
+                        <span class="chip bg-color">注意力机制</span>
+                    </a>
+                    
+                    <a href="/tags/%E9%95%BF%E4%B8%8A%E4%B8%8B%E6%96%87/">
+                        <span class="chip bg-color">长上下文</span>
+                    </a>
+                    
+                </div>
+                
+            </div>
+        </div>
+        
+    </div>
+</article>
+
+</div>
+
+
+<script>
+    $('#articleContent').on('copy', function (e) {
+        // IE8 or earlier browser is 'undefined'
+        if (typeof window.getSelection === 'undefined') return;
+
+        var selection = window.getSelection();
+        // if the selection is short let's not annoy our users.
+        if (('' + selection).length < Number.parseInt('1000')) {
+            return;
+        }
+
+        // create a div outside of the visible area and fill it with the selected text.
+        var bodyElement = document.getElementsByTagName('body')[0];
+        var newdiv = document.createElement('div');
+        newdiv.style.position = 'absolute';
+        newdiv.style.left = '-99999px';
+        bodyElement.appendChild(newdiv);
+        newdiv.appendChild(selection.getRangeAt(0).cloneContents());
+
+        // we need a <pre> tag workaround.
+        // otherwise the text inside "pre" loses all the line breaks!
+        if (selection.getRangeAt(0).commonAncestorContainer.nodeName === 'PRE' || selection.getRangeAt(0).commonAncestorContainer.nodeName === 'CODE') {
+            newdiv.innerHTML = "<pre>" + newdiv.innerHTML + "</pre>";
+        }
+
+        var url = document.location.href;
+        newdiv.innerHTML += '<br />'
+            + '来源: Halensea<br />'
+            + '文章作者: Halensea<br />'
+            + '文章链接: <a href="' + url + '">' + url + '</a><br />'
+            + '本文章著作权归作者所有，任何形式的转载都请注明出处。';
+
+        selection.selectAllChildren(newdiv);
+        window.setTimeout(function () {bodyElement.removeChild(newdiv);}, 200);
+    });
+</script>
+
+
+<!-- 代码块功能依赖 -->
+<script type="text/javascript" src="/libs/codeBlock/codeBlockFuction.js"></script>
+
+
+
+<!-- 代码语言 -->
+
+<script type="text/javascript" src="/libs/codeBlock/codeLang.js"></script>
+
+
+<!-- 代码块复制 -->
+
+<script type="text/javascript" src="/libs/codeBlock/codeCopy.js"></script>
+
+
+<!-- 代码块收缩 -->
+
+<script type="text/javascript" src="/libs/codeBlock/codeShrink.js"></script>
+
+
+
+    </div>
+    <div id="toc-aside" class="expanded col l3 hide-on-med-and-down">
+        <div class="toc-widget card" style="background-color: white;">
+            <div class="toc-title"><i class="far fa-list-alt"></i>&nbsp;&nbsp;目录</div>
+            <div id="toc-content"></div>
+        </div>
+    </div>
+</div>
+
+<!-- TOC 悬浮按钮. -->
+
+<div id="floating-toc-btn" class="hide-on-med-and-down">
+    <a class="btn-floating btn-large bg-color" aria-label="文章目录">
+        <i class="fas fa-list-ul"></i>
+    </a>
+</div>
+
+
+<script src="/libs/tocbot/tocbot.min.js"></script>
+<script>
+    $(function () {
+        tocbot.init({
+            tocSelector: '#toc-content',
+            contentSelector: '#articleContent',
+            headingsOffset: -($(window).height() * 0.4 - 45),
+            collapseDepth: Number('0'),
+            headingSelector: 'h2, h3, h4'
+        });
+
+        // Set scroll toc fixed.
+        let tocHeight = parseInt($(window).height() * 0.4 - 64);
+        let $tocWidget = $('.toc-widget');
+        $(window).scroll(function () {
+            let scroll = $(window).scrollTop();
+            /* add post toc fixed. */
+            if (scroll > tocHeight) {
+                $tocWidget.addClass('toc-fixed');
+            } else {
+                $tocWidget.removeClass('toc-fixed');
+            }
+        });
+
+        
+        /* 修复文章卡片 div 的宽度. */
+        let fixPostCardWidth = function (srcId, targetId) {
+            let srcDiv = $('#' + srcId);
+            if (srcDiv.length === 0) {
+                return;
+            }
+
+            let w = srcDiv.width();
+            if (w >= 450) {
+                w = w + 21;
+            } else if (w >= 350 && w < 450) {
+                w = w + 18;
+            } else if (w >= 300 && w < 350) {
+                w = w + 16;
+            } else {
+                w = w + 14;
+            }
+            $('#' + targetId).width(w);
+        };
+
+        // 切换TOC目录展开收缩的相关操作.
+        const expandedClass = 'expanded';
+        let $tocAside = $('#toc-aside');
+        let $mainContent = $('#main-content');
+        $('#floating-toc-btn .btn-floating').click(function () {
+            if ($tocAside.hasClass(expandedClass)) {
+                $tocAside.removeClass(expandedClass).hide();
+                $mainContent.removeClass('l9');
+            } else {
+                $tocAside.addClass(expandedClass).show();
+                $mainContent.addClass('l9');
+            }
+            fixPostCardWidth('artDetail', 'prenext-posts');
+        });
+        
+    });
+</script>
+
+    
+
+    
+
+
+<div class="related-posts">
+    <div class="related-title"><i class="fas fa-book-reader"></i>&nbsp;&nbsp;相关文章</div>
+    <div class="related-list">
+        
+        <a class="related-item" href="/2026/12/10/VisionLanguageModels/" title="视觉语言模型是怎么看图的">
+            <span class="related-item-title">视觉语言模型是怎么看图的</span>
+            <span class="related-item-meta">2026-12-10</span>
+        </a>
+        
+        <a class="related-item" href="/2026/12/04/DecisionModel/" title="决策模型">
+            <span class="related-item-title">决策模型</span>
+            <span class="related-item-meta">2026-12-04</span>
+        </a>
+        
+        <a class="related-item" href="/2026/12/02/MixtureOfExperts/" title="MoE：混合专家">
+            <span class="related-item-title">MoE：混合专家</span>
+            <span class="related-item-meta">2026-12-02</span>
+        </a>
+        
+        <a class="related-item" href="/2026/12/02/AgentHarness/" title="Agent Harness：模型决定上限，外壳决定发挥">
+            <span class="related-item-title">Agent Harness：模型决定上限，外壳决定发挥</span>
+            <span class="related-item-meta">2026-12-02</span>
+        </a>
+        
+    </div>
+</div>
+
+
+
+</main>
+
+
+
+
+    <style>
+    .github-badge {      
+        display:inline-block;      
+        border-radius:4px;       
+        text-shadow:none;        
+        font-size:13px;        
+        color:#fff;        
+        line-height:15px;        
+        background-color:#ABBAC3;        
+        margin-bottom:5px;   
+        }
+
+    .github-badge .badge-subject {        
+        display:inline-block;        
+        background-color:#4D4D4D;        
+        padding:4px 4px 4px 6px;        
+        border-top-left-radius:4px;       
+        border-bottom-left-radius:4px;  
+        }
+    
+    .github-badge .badge-value {       
+        display:inline-block;       
+        padding:4px 6px 4px 4px;       
+        border-top-right-radius:4px;        
+        border-bottom-right-radius:4px;  
+        }
+
+        .github-badge .bg-red {      background-color:#e05d44 !important;    }
+        .github-badge .bg-blueviolet {        background-color:#8833D7 !important;    }
+        .github-badge .bg-brightgreen {        background-color:#4DC820 !important;    }    
+        .github-badge .bg-orange {        background-color:#FFA500 !important;    }    
+        .github-badge .bg-yellow {        background-color:#D8B024 !important;    }    
+        .github-badge .bg-blueviolet {        background-color:#8833D7 !important;    }    
+        .github-badge .bg-pink {        background-color:#F26BAE !important;    }    
+        .github-badge .bg-red {        background-color:#e05d44 !important;    }    
+        .github-badge .bg-blue {        background-color:#007EC6 !important;    }    
+        .github-badge .bg-lightgrey {        background-color:#9F9F9F !important;    }    
+        .github-badge .bg-grey, .github-badge .bg-gray {        background-color:#555 !important;    }    
+        .github-badge .bg-lightgrey, .github-badge .bg-lightgray {        background-color:#9f9f9f !important;    }
+
+</style>
+
+<footer class="page-footer bg-color">
+    
+
+    <div class="container row center-align"
+         style="margin-bottom: 15px !important;">
+        <div class="col s12 m8 l8 copy-right">
+            Copyright&nbsp;&copy;
+            
+                <span id="year">2020-2026</span>
+            
+            <a href="/about" target="_blank">Halensea</a>
+            |&nbsp;Powered by&nbsp;<a href="https://hexo.io/" target="_blank">Hexo</a>
+            |&nbsp;Theme&nbsp;<a href="https://github.com/blinkfox/hexo-theme-matery" target="_blank">Matery</a>
+            &nbsp;<span style="opacity:.75">· 图床经 jsDelivr 分发</span>
+            <br>
+            
+                &nbsp;<i class="fas fa-chart-area"></i>&nbsp;站点总字数:&nbsp;<span
+                        class="white-color">371.2k</span>
+            
+            
+            
+                
+            
+            
+                <span id="busuanzi_container_site_pv">
+                &nbsp;|&nbsp;<i class="far fa-eye"></i>&nbsp;总访问量:&nbsp;
+                    <span id="busuanzi_value_site_pv" class="white-color"></span>
+            </span>
+            
+            
+                <span id="busuanzi_container_site_uv">
+                &nbsp;|&nbsp;<i class="fas fa-users"></i>&nbsp;总访问人数:&nbsp;
+                    <span id="busuanzi_value_site_uv" class="white-color"></span>
+            </span>
+            
+            <br>
+
+            <!-- 运行天数提醒. -->
+            
+                <span id="sitetime"> Loading ...</span>
+                <script>
+                    var calcSiteTime = function () {
+                        var seconds = 1000;
+                        var minutes = seconds * 60;
+                        var hours = minutes * 60;
+                        var days = hours * 24;
+                        var years = days * 365;
+                        var today = new Date();
+                        var startYear = "2020";
+                        var startMonth = "4";
+                        var startDate = "7";
+                        var startHour = "0";
+                        var startMinute = "0";
+                        var startSecond = "0";
+                        var todayYear = today.getFullYear();
+                        var todayMonth = today.getMonth() + 1;
+                        var todayDate = today.getDate();
+                        var todayHour = today.getHours();
+                        var todayMinute = today.getMinutes();
+                        var todaySecond = today.getSeconds();
+                        var t1 = Date.UTC(startYear, startMonth, startDate, startHour, startMinute, startSecond);
+                        var t2 = Date.UTC(todayYear, todayMonth, todayDate, todayHour, todayMinute, todaySecond);
+                        var diff = t2 - t1;
+                        var diffYears = Math.floor(diff / years);
+                        var diffDays = Math.floor((diff / days) - diffYears * 365);
+                        var diffHours = Math.floor((diff - (diffYears * 365 + diffDays) * days) / hours);
+                        var diffMinutes = Math.floor((diff - (diffYears * 365 + diffDays) * days - diffHours * hours) /  minutes);
+                        var diffSeconds = Math.floor((diff - (diffYears * 365 + diffDays) * days - diffHours * hours - diffMinutes * minutes) / seconds);
+
+                        if (startYear == todayYear) {
+                        document.getElementById("year").innerHTML = todayYear;
+                        document.getElementById("sitetime").innerHTML = "本站已安全运行 " + diffDays + " 天 " + diffHours +
+                            " 小时 " + diffMinutes + " 分钟 " + diffSeconds + " 秒";
+                        } else {
+                        document.getElementById("year").innerHTML = startYear + " - " + todayYear;
+                        document.getElementById("sitetime").innerHTML = "本站已安全运行 " + diffYears + " 年 " + diffDays +
+                            " 天 " + diffHours + " 小时 " + diffMinutes + " 分钟 " + diffSeconds + " 秒";
+                       }
+                        // // 区分是否有年份.
+                        // var language = 'zh-CN';
+                        // if (startYear === String(todayYear)) {
+                        //     document.getElementById("year").innerHTML = todayYear;
+                        //     var daysTip = 'This site has been running for ' + diffDays + ' days'+ diffHours +
+                        //     " hours " + diffMinutes + " minutes " + diffSeconds + " secinds";
+                        //     if (language === 'zh-CN') {
+                        //         daysTip = '本站已运行 ' + diffDays + ' 天'+ diffHours +
+                        //     " 小时 " + diffMinutes + " 分钟 " + diffSeconds + " 秒";
+                        //     } else if (language === 'zh-HK') {
+                        //         daysTip = '本站已運行 ' + diffDays + ' 天';
+                        //     }
+                        //     document.getElementById("sitetime").innerHTML = daysTip;
+                        // } else {
+                        //     document.getElementById("year").innerHTML = startYear + " - " + todayYear;
+                        //     var yearsAndDaysTip = 'This site has been running for ' + diffYears + ' years and '
+                        //         + diffDays + ' days';
+                        //     if (language === 'zh-CN') {
+                        //         yearsAndDaysTip = '本站已运行 ' + diffYears + ' 年 ' + diffDays + ' 天';
+                        //     } else if (language === 'zh-HK') {
+                        //         yearsAndDaysTip = '本站已運行 ' + diffYears + ' 年 ' + diffDays + ' 天';
+                        //     }
+                        //     document.getElementById("sitetime").innerHTML = yearsAndDaysTip;
+                        // }
+
+                    }
+                    setInterval(calcSiteTime,1000);
+                </script>
+            
+            <br>
+            
+
+             <!--footer badges-->
+             <div>
+                <div class="github-badge">
+                    <a style="color: #fff" href="https://github.com/unluckynike/blog-source" target="_blank" title="本站源码（GitHub）">
+                 <span class="badge-subject">源码</span><span class="badge-value bg-blue">GitHub</span></a>
+                </div>
+                <div class="github-badge">
+                   <a style="color: #fff"  rel="license" href="/about#license" title="本站内容采用 CC BY-NC-SA 4.0 许可，转载要求见关于页">
+                <span class="badge-subject"><i class="fa fa-copyright"></i>CC</span><span class="badge-value bg-lightgrey">BY-NC-SA 4.0</span></a>
+                </div>
+            </div>
+
+        </div>
+        <div class="col s12 m4 l4 social-link social-statis">
+    <a href="https://github.com/unluckynike" class="tooltipped" target="_blank" data-tooltip="访问我的GitHub" data-position="top" data-delay="50">
+        <i class="fab fa-github"></i>
+    </a>
+
+
+
+    <a href="mailto:2230432084@qq.com" class="tooltipped" target="_blank" data-tooltip="邮件联系我" data-position="top" data-delay="50">
+        <i class="fas fa-envelope-open"></i>
+    </a>
+
+
+
+
+
+    <a href="https://twitter.com/Halen67837546" class="tooltipped" target="_blank" data-tooltip="关注我的Twitter: https://twitter.com/Halen67837546" data-position="top" data-delay="50">
+        <i class="fab fa-twitter"></i>
+    </a>
+
+
+
+    <a href="tencent://AddContact/?fromId=50&fromSubId=1&subcmd=all&uin=2230432084" class="tooltipped" target="_blank" data-tooltip="QQ联系我: 2230432084" data-position="top" data-delay="50">
+        <i class="fab fa-qq"></i>
+    </a>
+
+
+
+
+
+
+
+    <a href="/atom.xml" class="tooltipped" target="_blank" data-tooltip="RSS 订阅" data-position="top" data-delay="50">
+        <i class="fas fa-rss"></i>
+    </a>
+
+</div>
+    </div>
+</footer>
+
+<div class="progress-bar"></div>
+
+
+    <!-- 搜索遮罩框 -->
+<div id="searchModal" class="modal">
+    <div class="modal-content">
+        <div class="search-header">
+            <span class="title"><i class="fas fa-search"></i>&nbsp;&nbsp;搜索</span>
+            <input type="search" id="searchInput" name="s" placeholder="请输入搜索的关键字"
+                   class="search-input">
+        </div>
+        <div id="searchResult"></div>
+    </div>
+</div>
+
+<script type="text/javascript">
+$(function () {
+    var searchFunc = function (path, search_id, content_id) {
+        'use strict';
+        $.ajax({
+            url: path,
+            dataType: "xml",
+            success: function (xmlResponse) {
+                // get the contents from search data
+                var datas = $("entry", xmlResponse).map(function () {
+                    return {
+                        title: $("title", this).text(),
+                        content: $("content", this).text(),
+                        url: $("url", this).text()
+                    };
+                }).get();
+                var $input = document.getElementById(search_id);
+                var $resultContent = document.getElementById(content_id);
+                $input.addEventListener('input', function () {
+                    var str = '<ul class=\"search-result-list\">';
+                    var keywords = this.value.trim().toLowerCase().split(/[\s\-]+/);
+                    $resultContent.innerHTML = "";
+                    if (this.value.trim().length <= 0) {
+                        return;
+                    }
+                    // perform local searching
+                    datas.forEach(function (data) {
+                        var isMatch = true;
+                        var data_title = data.title.trim().toLowerCase();
+                        var data_content = data.content.trim().replace(/<[^>]+>/g, "").toLowerCase();
+                        var data_url = data.url;
+                        data_url = data_url.indexOf('/') === 0 ? data.url : '/' + data_url;
+                        var index_title = -1;
+                        var index_content = -1;
+                        var first_occur = -1;
+                        // only match artiles with not empty titles and contents
+                        if (data_title !== '' && data_content !== '') {
+                            keywords.forEach(function (keyword, i) {
+                                index_title = data_title.indexOf(keyword);
+                                index_content = data_content.indexOf(keyword);
+                                if (index_title < 0 && index_content < 0) {
+                                    isMatch = false;
+                                } else {
+                                    if (index_content < 0) {
+                                        index_content = 0;
+                                    }
+                                    if (i === 0) {
+                                        first_occur = index_content;
+                                    }
+                                }
+                            });
+                        }
+                        // show search results
+                        if (isMatch) {
+                            str += "<li><a href='" + data_url + "' class='search-result-title'>" + data_title + "</a>";
+                            var content = data.content.trim().replace(/<[^>]+>/g, "");
+                            if (first_occur >= 0) {
+                                // cut out 100 characters
+                                var start = first_occur - 20;
+                                var end = first_occur + 80;
+                                if (start < 0) {
+                                    start = 0;
+                                }
+                                if (start === 0) {
+                                    end = 100;
+                                }
+                                if (end > content.length) {
+                                    end = content.length;
+                                }
+                                var match_content = content.substr(start, end);
+                                // highlight all keywords
+                                keywords.forEach(function (keyword) {
+                                    var regS = new RegExp(keyword, "gi");
+                                    match_content = match_content.replace(regS, "<em class=\"search-keyword\">" + keyword + "</em>");
+                                });
+
+                                str += "<p class=\"search-result\">" + match_content + "...</p>"
+                            }
+                            str += "</li>";
+                        }
+                    });
+                    str += "</ul>";
+                    $resultContent.innerHTML = str;
+                });
+                // 首次加载完成时若输入框已有内容，立即补一次检索
+                if ($input.value.trim().length > 0) {
+                    $input.dispatchEvent(new Event('input'));
+                }
+            }
+        });
+    };
+
+    // 按需加载：首次聚焦搜索框时才拉取 search.xml，避免每个页面预载
+    var searchLoaded = false;
+    $('#searchInput').on('focus input', function () {
+        if (!searchLoaded) {
+            searchLoaded = true;
+            searchFunc('/search.xml', 'searchInput', 'searchResult');
+        }
+    });
+});
+</script>
+
+    <!-- 回到顶部按钮 -->
+<div id="backTop" class="top-scroll">
+    <a class="btn-floating btn-large waves-effect waves-light" href="#!" aria-label="回到顶部">
+        <i class="fas fa-arrow-up"></i>
+    </a>
+</div>
+
+    
+<script>
+    (function () {
+        var FALLBACKS = ['https://fastly.jsdelivr.net', 'https://testingcf.jsdelivr.net', 'https://gcore.jsdelivr.net'];
+
+        function candidatesFor(src) {
+            // 仅处理 blogimg 走 jsDelivr 主域的图：cdn.jsdelivr.net/gh/user/repo@ver/path
+            var m = src.match(/^https?:\/\/cdn\.jsdelivr\.net\/gh\/([^/\s?#]+)\/([^/\s?#]+?)(?:@([^/\s?#]+))?\/(.+)$/);
+            if (!m) return [];
+            var list = [];
+            FALLBACKS.forEach(function (base) {
+                list.push(base + '/gh/' + m[1] + '/' + m[2] + (m[3] ? '@' + m[3] : '') + '/' + m[4]);
+            });
+            list.push('https://raw.githubusercontent.com/' + m[1] + '/' + m[2] + '/' + (m[3] || 'main') + '/' + m[4]);
+            return list;
+        }
+
+        function tryFallback(img) {
+            var cur = img.currentSrc || img.getAttribute('src') || '';
+            if (cur.indexOf('cdn.jsdelivr.net') === -1) return;
+            if (!img.dataset.fbSrc) {
+                img.dataset.fbSrc = cur.split('?')[0];
+                img.dataset.fbIdx = '0';
+            }
+            var list = candidatesFor(img.dataset.fbSrc);
+            var idx = parseInt(img.dataset.fbIdx, 10);
+            if (idx >= list.length) return; // 四个源都失败，放弃
+            img.dataset.fbIdx = String(idx + 1);
+            img.setAttribute('src', list[idx]);
+        }
+
+        // 捕获阶段委托：对动态插入的图同样生效
+        document.addEventListener('error', function (e) {
+            var t = e.target;
+            if (t && t.tagName === 'IMG') tryFallback(t);
+        }, true);
+
+        // 脚本执行前就已加载失败的图
+        window.addEventListener('load', function () {
+            document.querySelectorAll('img').forEach(function (img) {
+                if (img.complete && img.naturalWidth === 0) tryFallback(img);
+            });
+        });
+    })();
+</script>
+
+
+    <script src="/libs/materialize/materialize.min.js"></script>
+    <script src="/libs/masonry/masonry.pkgd.min.js"></script>
+    <script src="/libs/scrollprogress/scrollProgress.min.js"></script>
+    
+    <script src="/libs/lightGallery/js/lightgallery-all.min.js"></script>
+    
+    <script src="/js/matery.js"></script>
+
+    
+
+    
+
+    <!-- 雪花特效 -->
+    
+
+      <!--点击烟花爆炸（已移除：依赖的 cdn.bootcss.com 已停止服务，特效失效）-->
+
+    <!-- 鼠标星星特效 -->
+    
+
+     
+        <script src="https://ssl.captcha.qq.com/TCaptcha.js"></script>
+        <script src="/libs/others/TencentCaptcha.js"></script>
+        <button id="TencentCaptcha" data-appid="xxxxxxxxxx" data-cbfn="callback" type="button" hidden></button>
+    
+
+    <!-- Baidu Analytics -->
+
+<script>
+    var _hmt = _hmt || [];
+    (function () {
+        var hm = document.createElement("script");
+        hm.src = "https://hm.baidu.com/hm.js?a56baae2a076d7fce03092c1dc069768";
+        var s = document.getElementsByTagName("script")[0];
+        s.parentNode.insertBefore(hm, s);
+    })();
+</script>
+
+    <!-- Baidu Push -->
+
+<script>
+    (function () {
+        var bp = document.createElement('script');
+        var curProtocol = window.location.protocol.split(':')[0];
+        if (curProtocol === 'https') {
+            bp.src = 'https://zz.bdstatic.com/linksubmit/push.js';
+        } else {
+            bp.src = 'http://push.zhanzhang.baidu.com/push.js';
+        }
+        var s = document.getElementsByTagName("script")[0];
+        s.parentNode.insertBefore(bp, s);
+    })();
+</script>
+
+    
+    
+    
+    <script defer src="https://events.vercount.one/js"></script>
+    
+
+    
+
+    
+
+    <!--腾讯兔小巢-->
+    
+    
+
+    
+
+    
+
+    
+    <script src="/libs/instantpage/instantpage.js" type="module"></script>
+    
+
+</body>
+
+</html>
